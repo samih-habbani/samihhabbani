@@ -53,8 +53,12 @@ function storedLines(doc: DocRow, sessions: Session[]): Line[] {
     return i < 0 ? null : free.splice(i, 1)[0].id
   }
   const ids = stored.map((l) => (l.missionId ? take((s) => s.id === l.missionId) : null))
-  stored.forEach((l, i) => { if (!ids[i]) ids[i] = take((s) => day(s.startDate) === day(l.startDate as string) && s.title === l.title) })
-  stored.forEach((l, i) => { if (!ids[i]) ids[i] = take((s) => day(s.startDate) === day(l.startDate as string)) })
+  // lines that were typed by hand or whose session was deleted stay unlinked
+  const legacy = stored.every((l) => l.missionId === undefined)
+  if (legacy) {
+    stored.forEach((l, i) => { if (!ids[i]) ids[i] = take((s) => day(s.startDate) === day(l.startDate as string) && s.title === l.title) })
+    stored.forEach((l, i) => { if (!ids[i]) ids[i] = take((s) => day(s.startDate) === day(l.startDate as string)) })
+  }
   return stored.map((l, i) => toLine(l, ids[i]))
 }
 

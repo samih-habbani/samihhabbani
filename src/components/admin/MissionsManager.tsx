@@ -20,6 +20,22 @@ const label = (s: string) => (s === 'tbc' ? 'to be confirmed' : s)
 const full: React.CSSProperties = { gridColumn: '1 / -1' }
 const GRID = '1.1fr 1.6fr 1.3fr 1fr 1fr 90px'
 
+// Returns true once deleted. For an invoiced mission the server first answers with what
+// will happen to the invoice, and we ask again before going ahead.
+async function deleteMission(m: Mission, onError: (message: string) => void) {
+  const url = `/api/admin/missions/${m.id}`
+  if (!m.invoiceId && !confirm(`Delete mission "${m.title}"?`)) return false
+  let res = await fetch(url, { method: 'DELETE' })
+  let data = await res.json().catch(() => ({}))
+  if (res.status === 409 && data.confirm) {
+    if (!confirm(data.confirm)) return false
+    res = await fetch(`${url}?confirm=1`, { method: 'DELETE' })
+    data = await res.json().catch(() => ({}))
+  }
+  if (!res.ok) { onError(data.error || 'Failed to delete'); return false }
+  return true
+}
+
 function MissionForm({ mission, presetDate, onSaved, onCancel }: { mission: Mission | null; presetDate: string; onSaved: () => void; onCancel: () => void }) {
   const m = mission
   const [provider, setProvider] = useState<ProviderLite | null>(m ? { id: m.providerId, name: null, firstName: null, company: m.providerName ?? null, city: null, country: null, type: null } : null)
@@ -104,6 +120,7 @@ function MissionForm({ mission, presetDate, onSaved, onCancel }: { mission: Miss
         <div style={{ display: 'flex', gap: 12 }}>
           <Button type="submit" variant="primary" disabled={saving}><Save size={14} /> {saving ? 'Saving…' : 'Save Mission'}</Button>
           <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>Cancel</Button>
+          {m && <Button type="button" variant="danger" disabled={saving} style={{ marginLeft: 'auto' }} onClick={async () => { setError(''); if (await deleteMission(m, setError)) onSaved() }}><Trash2 size={14} /> Delete mission</Button>}
         </div>
       </form>
     </Card>
@@ -154,18 +171,15 @@ export default function MissionsManager() {
   }, [])
 
   const remove = async (m: Mission) => {
-    if (!confirm(`Delete mission "${m.title}"?`)) return
     setError('')
-    const res = await fetch(`/api/admin/missions/${m.id}`, { method: 'DELETE' })
-    if (!res.ok) { setError((await res.json().catch(() => ({}))).error || 'Failed to delete'); return }
-    load(page)
+    if (await deleteMission(m, setError)) load(page)
   }
 
   if (form) {
     return (
       <div>
         <Button variant="ghost" size="sm" onClick={() => setForm(null)} style={{ marginBottom: 24 }}><ArrowLeft size={14} /> Back to missions</Button>
-        <MissionForm mission={form.mission} presetDate={form.date} onCancel={() => setForm(null)} onSaved={() => { setForm(null); load(1) }} />
+        <MissionForm mission={form.mission} presetDate={form.date} onCancel={() => setForm(null)} onSaved={() => { setForm(null); window.history.replaceState(null, '', window.location.pathname); load(1) }} />
       </div>
     )
   }
@@ -228,7 +242,7 @@ export default function MissionsManager() {
               </div>
               <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                 {!m.invoiceId && <Button size="sm" variant="ghost" onClick={() => setForm({ mission: m, date: '' })} title="Edit"><Pencil size={13} /></Button>}
-                {!m.invoiceId && <Button size="sm" variant="danger" onClick={() => remove(m)} title="Delete"><Trash2 size={13} /></Button>}
+                <Button size="sm" variant="danger" onClick={() => remove(m)} title="Delete"><Trash2 size={13} /></Button>
               </div>
             </div>
           ))}

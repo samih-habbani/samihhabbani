@@ -347,6 +347,38 @@ export function lineFromMission(m: { id: number; title: string; description: str
 
 export const readLines = (v: unknown): InvoiceLine[] => (Array.isArray(v) ? (v as InvoiceLine[]) : [])
 
+// The invoice's own columns (dates, hours, total…) as derived from its lines
+export function summarizeLines(lines: InvoiceLine[]) {
+  const one = lines.length === 1 ? lines[0] : null
+  const shared = (key: 'clientName' | 'location') => (lines.every((l) => l[key] === lines[0][key]) ? lines[0][key] : null)
+  const times = (pick: (l: InvoiceLine) => string | null) => lines.flatMap((l) => { const v = pick(l); return v ? [new Date(v).getTime()] : [] })
+  const starts = times((l) => l.startDate)
+  const ends = times((l) => l.endDate ?? l.startDate)
+  const hours = lines.reduce((a, l) => a + (l.hours ?? 0), 0)
+  return {
+    topic: one?.topic ?? null,
+    clientName: shared('clientName'),
+    location: shared('location'),
+    startDate: starts.length ? new Date(Math.min(...starts)) : null,
+    endDate: ends.length ? new Date(Math.max(...ends)) : null,
+    startTime: one?.startTime ?? null,
+    endTime: one?.endTime ?? null,
+    hours: hours || null,
+    hourlyRate: one?.hourlyRate ?? null,
+    priceTotal: round2(lines.reduce((a, l) => a + (l.amount ?? 0), 0)),
+  }
+}
+
+// Which line bills this session? Older invoices don't record it, so those are matched
+// on date + title, then date alone. -1 when no line corresponds.
+export function findMissionLine(lines: InvoiceLine[], m: { id: number; title: string; startDate: Date }) {
+  const linked = lines.findIndex((l) => l.missionId === m.id)
+  if (linked >= 0) return linked
+  const sameDay = (l: InvoiceLine) => !l.missionId && l.startDate?.slice(0, 10) === m.startDate.toISOString().slice(0, 10)
+  const exact = lines.findIndex((l) => sameDay(l) && l.title === m.title)
+  return exact >= 0 ? exact : lines.findIndex(sameDay)
+}
+
 // ── Invoice content: manual fields, or built from sessions / edited lines ──
 
 export async function buildInvoiceContent(f: DocFields, currentInvoiceId: number | null) {
@@ -373,26 +405,12 @@ export async function buildInvoiceContent(f: DocFields, currentInvoiceId: number
 
   const lines = f.lines ?? missions.map(lineFromMission)
   const one = lines.length === 1 ? lines[0] : null
-  const shared = (key: 'clientName' | 'location') => (lines.every((l) => l[key] === lines[0][key]) ? lines[0][key] : null)
-  const times = (pick: (l: InvoiceLine) => string | null) => lines.flatMap((l) => { const v = pick(l); return v ? [new Date(v).getTime()] : [] })
-  const starts = times((l) => l.startDate)
-  const ends = times((l) => l.endDate ?? l.startDate)
-  const hours = lines.reduce((a, l) => a + (l.hours ?? 0), 0)
   return {
     fields: {
       ...f,
+      ...summarizeLines(lines),
       title: f.title || one?.title || `Training sessions (${lines.length})`,
       description: f.description ?? one?.description ?? null,
-      topic: one?.topic ?? null,
-      clientName: shared('clientName'),
-      location: shared('location'),
-      startDate: starts.length ? new Date(Math.min(...starts)) : null,
-      endDate: ends.length ? new Date(Math.max(...ends)) : null,
-      startTime: one?.startTime ?? null,
-      endTime: one?.endTime ?? null,
-      hours: hours || null,
-      hourlyRate: one?.hourlyRate ?? null,
-      priceTotal: round2(lines.reduce((a, l) => a + (l.amount ?? 0), 0)),
       currency: missions[0]?.currency ?? f.currency,
     },
     lines,
