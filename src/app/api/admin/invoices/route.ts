@@ -70,7 +70,8 @@ export async function POST(request: Request) {
         },
       })
       if (content.missionIds.length > 0) {
-        await tx.trainingMission.updateMany({ where: { id: { in: content.missionIds } }, data: { invoiceId: created.id, updatedAt: new Date() } })
+        const claimed = await tx.trainingMission.updateMany({ where: { id: { in: content.missionIds }, invoiceId: null }, data: { invoiceId: created.id, updatedAt: new Date() } })
+        if (claimed.count !== content.missionIds.length) throw new Error('A session was invoiced in the meantime')
         // Only sessions that already took place become "done" — future ones stay planned.
         await tx.trainingMission.updateMany({ where: { id: { in: content.missionIds }, startDate: { lte: new Date() } }, data: { status: 'done' } })
       }

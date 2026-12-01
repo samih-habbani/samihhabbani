@@ -38,6 +38,8 @@ export interface DocFields {
   extraDate: Date | null
   // invoices only: missions being billed (amounts then come from the DB)
   missionIds: number[]
+  // invoices only: lines as edited in the invoice form (null = build them from missionIds / the fields)
+  lines: InvoiceLine[] | null
 }
 
 const str = (v: unknown, max = 2000) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null)
@@ -58,6 +60,34 @@ function date(v: unknown): Date | null | 'invalid' {
 const time = (v: unknown) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null)
 const round2 = (n: number) => Math.round(n * 100) / 100
 
+// Lines edited by hand in the invoice form
+function parseLines(v: unknown): InvoiceLine[] | null | { error: string } {
+  if (!Array.isArray(v)) return null
+  if (v.length === 0) return { error: 'Add at least one session or line' }
+  if (v.length > 100) return { error: 'Too many lines' }
+  const out: InvoiceLine[] = []
+  for (const [i, raw] of v.entries()) {
+    const l = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+    const where = `Line ${i + 1}`
+    const title = str(l.title, 200)
+    if (!title) return { error: `${where}: a title is required` }
+    const startDate = date(l.startDate), endDate = date(l.endDate)
+    if (startDate === 'invalid' || endDate === 'invalid') return { error: `${where}: invalid date` }
+    if (startDate && endDate && endDate < startDate) return { error: `${where}: end date is before start date` }
+    const hours = num(l.hours), hourlyRate = num(l.hourlyRate), amount = num(l.amount), participants = num(l.participants)
+    if (hours === 'invalid' || hourlyRate === 'invalid' || amount === 'invalid' || participants === 'invalid') return { error: `${where}: hours, rate and amount must be positive numbers` }
+    if (amount === null) return { error: `${where} ("${title}") has no amount` }
+    const missionId = parseInt(String(l.missionId ?? ''))
+    out.push({
+      missionId: Number.isInteger(missionId) && missionId > 0 ? missionId : null,
+      title, description: str(l.description, 4000), topic: str(l.topic, 300), clientName: str(l.clientName, 200), location: str(l.location, 300),
+      participants, startDate: iso(startDate), endDate: iso(endDate), startTime: time(l.startTime), endTime: time(l.endTime),
+      hours, hourlyRate, amount,
+    })
+  }
+  return out
+}
+
 export function parseDocBody(kind: DocKind, body: Record<string, unknown>): { data: DocFields } | { error: string } {
   const providerId = parseInt(String(body.providerId ?? ''))
   if (!Number.isInteger(providerId) || providerId <= 0) return { error: 'Please select a provider to bill' }
@@ -65,7 +95,9 @@ export function parseDocBody(kind: DocKind, body: Record<string, unknown>): { da
   const missionIds = Array.isArray(body.missionIds)
     ? body.missionIds.map((v) => parseInt(String(v))).filter((n) => Number.isInteger(n) && n > 0)
     : []
-  const title = str(body.title, 200) ?? (kind === 'invoice' && missionIds.length > 0 ? '' : null)
+  const lines = kind === 'invoice' ? parseLines(body.lines) : null
+  if (lines && 'error' in lines) return lines
+  const title = str(body.title, 200) ?? (kind === 'invoice' && (missionIds.length > 0 || lines) ? '' : null)
   if (title === null) return { error: 'Title is required' }
 
   const hours = num(body.hours)
@@ -114,6 +146,7 @@ export function parseDocBody(kind: DocKind, body: Record<string, unknown>): { da
       notes: str(body.notes, 4000),
       extraDate: extraDate as Date | null,
       missionIds: kind === 'invoice' ? missionIds : [],
+      lines,
     },
   }
 }
@@ -278,6 +311,7 @@ export const grossTotal = (d: { priceTotal: number | null; applyVat: boolean; va
 // ── Invoice lines (one per billed session) ────────────────────────────
 
 export interface InvoiceLine {
+  missionId?: number | null // the session this line bills (absent on hand-typed lines)
   title: string
   description: string | null
   topic: string | null
@@ -303,9 +337,9 @@ export function lineFromFields(f: DocFields): InvoiceLine {
   }
 }
 
-export function lineFromMission(m: { title: string; description: string | null; clientName: string | null; location: string | null; participants: number | null; startDate: Date; endDate: Date | null; startTime: string | null; endTime: string | null; hours: number | null; hourlyRate: number | null; priceTotal: number | null }): InvoiceLine {
+export function lineFromMission(m: { id: number; title: string; description: string | null; clientName: string | null; location: string | null; participants: number | null; startDate: Date; endDate: Date | null; startTime: string | null; endTime: string | null; hours: number | null; hourlyRate: number | null; priceTotal: number | null }): InvoiceLine {
   return {
-    title: m.title, description: m.description, topic: null, clientName: m.clientName, location: m.location, participants: m.participants,
+    missionId: m.id, title: m.title, description: m.description, topic: null, clientName: m.clientName, location: m.location, participants: m.participants,
     startDate: iso(m.startDate), endDate: iso(m.endDate), startTime: m.startTime, endTime: m.endTime,
     hours: m.hours, hourlyRate: m.hourlyRate, amount: m.priceTotal,
   }
@@ -313,47 +347,55 @@ export function lineFromMission(m: { title: string; description: string | null; 
 
 export const readLines = (v: unknown): InvoiceLine[] => (Array.isArray(v) ? (v as InvoiceLine[]) : [])
 
-// ── Invoice content: manual fields, or built from selected missions ───
+// ── Invoice content: manual fields, or built from sessions / edited lines ──
 
 export async function buildInvoiceContent(f: DocFields, currentInvoiceId: number | null) {
-  if (f.missionIds.length === 0) {
+  if (!f.lines && f.missionIds.length === 0) {
     return { fields: f, lines: [lineFromFields(f)], missionIds: [] as number[] }
   }
-  const ids = [...new Set(f.missionIds)]
-  const missions = await prisma.trainingMission.findMany({
+  const linked = f.lines ? f.lines.flatMap((l) => (l.missionId ? [l.missionId] : [])) : f.missionIds
+  const ids = [...new Set(linked)]
+  if (f.lines && ids.length !== linked.length) return { error: 'The same session appears on two lines.' }
+  const missions = ids.length === 0 ? [] : await prisma.trainingMission.findMany({
     where: {
-      id: { in: ids }, providerId: f.providerId, status: { notIn: ['cancelled', 'tbc'] },
-      OR: [{ invoiceId: null }, { invoiceId: currentInvoiceId ?? -1 }],
+      id: { in: ids }, providerId: f.providerId,
+      // free sessions must be billable; those already on this invoice stay editable
+      OR: [{ invoiceId: null, status: { notIn: ['cancelled', 'tbc'] } }, { invoiceId: currentInvoiceId ?? -1 }],
     },
-    orderBy: { startDate: 'asc' },
+    orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
   })
-  if (missions.length !== ids.length) return { error: 'Some selected missions are unavailable (already invoiced, cancelled, or for another provider).' }
+  if (missions.length !== ids.length) return { error: 'Some selected missions are unavailable (already invoiced, cancelled, to be confirmed, or for another provider).' }
   if (new Set(missions.map((m) => m.currency)).size > 1) return { error: 'Selected missions use different currencies — invoice them separately.' }
-  const unpriced = missions.find((m) => m.priceTotal == null)
-  if (unpriced) return { error: `Mission "${unpriced.title}" has no price yet.` }
+  if (!f.lines) {
+    const unpriced = missions.find((m) => m.priceTotal == null)
+    if (unpriced) return { error: `Mission "${unpriced.title}" has no price yet.` }
+  }
 
-  const one = missions.length === 1 ? missions[0] : null
-  const starts = missions.map((m) => m.startDate.getTime())
-  const ends = missions.map((m) => (m.endDate ?? m.startDate).getTime())
-  const hours = missions.reduce((a, m) => a + (m.hours ?? 0), 0)
+  const lines = f.lines ?? missions.map(lineFromMission)
+  const one = lines.length === 1 ? lines[0] : null
+  const shared = (key: 'clientName' | 'location') => (lines.every((l) => l[key] === lines[0][key]) ? lines[0][key] : null)
+  const times = (pick: (l: InvoiceLine) => string | null) => lines.flatMap((l) => { const v = pick(l); return v ? [new Date(v).getTime()] : [] })
+  const starts = times((l) => l.startDate)
+  const ends = times((l) => l.endDate ?? l.startDate)
+  const hours = lines.reduce((a, l) => a + (l.hours ?? 0), 0)
   return {
     fields: {
       ...f,
-      title: f.title || one?.title || `Training sessions (${missions.length})`,
+      title: f.title || one?.title || `Training sessions (${lines.length})`,
       description: f.description ?? one?.description ?? null,
-      topic: null,
-      clientName: one?.clientName ?? null,
-      location: one?.location ?? null,
-      startDate: new Date(Math.min(...starts)),
-      endDate: new Date(Math.max(...ends)),
+      topic: one?.topic ?? null,
+      clientName: shared('clientName'),
+      location: shared('location'),
+      startDate: starts.length ? new Date(Math.min(...starts)) : null,
+      endDate: ends.length ? new Date(Math.max(...ends)) : null,
       startTime: one?.startTime ?? null,
       endTime: one?.endTime ?? null,
       hours: hours || null,
       hourlyRate: one?.hourlyRate ?? null,
-      priceTotal: round2(missions.reduce((a, m) => a + (m.priceTotal ?? 0), 0)),
-      currency: missions[0].currency,
+      priceTotal: round2(lines.reduce((a, l) => a + (l.amount ?? 0), 0)),
+      currency: missions[0]?.currency ?? f.currency,
     },
-    lines: missions.map(lineFromMission),
+    lines,
     missionIds: missions.map((m) => m.id),
   }
 }

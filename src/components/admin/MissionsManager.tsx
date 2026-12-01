@@ -10,7 +10,7 @@ interface Mission {
   id: number; providerId: number; providerName?: string | null; title: string; description: string | null; clientName: string | null
   location: string | null; missionUrl: string | null; participants: number | null; startDate: string; endDate: string | null
   startTime: string | null; endTime: string | null; hours: number | null; hourlyRate: number | null; priceTotal: number | null
-  currency: string; status: string; invoiceId: number | null
+  currency: string; status: string; invoiceId: number | null; invoiceGroup: string | null
 }
 
 const day = (iso?: string | null) => (iso ? iso.slice(0, 10) : '')
@@ -27,11 +27,20 @@ function MissionForm({ mission, presetDate, onSaved, onCancel }: { mission: Miss
     title: m?.title ?? '', description: m?.description ?? '', clientName: m?.clientName ?? '', location: m?.location ?? '', missionUrl: m?.missionUrl ?? '',
     participants: m?.participants != null ? String(m.participants) : '', startDate: day(m?.startDate) || presetDate, endDate: day(m?.endDate),
     startTime: m?.startTime ?? '', endTime: m?.endTime ?? '', hours: m?.hours != null ? String(m.hours) : '', hourlyRate: m?.hourlyRate != null ? String(m.hourlyRate) : '',
-    priceTotal: m?.priceTotal != null ? String(m.priceTotal) : '', currency: m?.currency ?? 'AED', status: m?.status ?? 'planned',
+    priceTotal: m?.priceTotal != null ? String(m.priceTotal) : '', currency: m?.currency ?? 'AED', status: m?.status ?? 'planned', invoiceGroup: m?.invoiceGroup ?? '',
   })
   const [touched, setTouched] = useState(m?.priceTotal != null && !(m.hours != null && m.hourlyRate != null && round2(m.hours * m.hourlyRate) === m.priceTotal))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  // billing groups already used with this provider, offered as suggestions
+  const [groups, setGroups] = useState<string[]>([])
+  const pid = provider?.id
+  useEffect(() => {
+    if (!pid) return
+    fetch(`/api/admin/missions?providerId=${pid}&limit=100`).then((r) => (r.ok ? r.json() : null))
+      .then((d) => setGroups([...new Set<string>((d?.missions ?? []).flatMap((x: Mission) => (x.invoiceGroup ? [x.invoiceGroup] : [])))]))
+      .catch(() => {})
+  }, [pid])
 
   const set = (patch: Partial<typeof f>) => setF((prev) => {
     const next = { ...prev, ...patch }
@@ -85,6 +94,12 @@ function MissionForm({ mission, presetDate, onSaved, onCancel }: { mission: Miss
           </Field>
           <Field label="Currency"><SelectField value={f.currency} onChange={(v) => set({ currency: v })}><option>AED</option><option>EUR</option><option>USD</option></SelectField></Field>
           <Field label="Status"><SelectField value={f.status} onChange={(v) => set({ status: v })}><option value="planned">Planned</option><option value="done">Done</option><option value="tbc">To be confirmed</option><option value="cancelled">Cancelled</option></SelectField></Field>
+          <div style={full}>
+            <Field label="Billing group (optional)" hint="Leave empty: billed with this provider’s other sessions of the month. Missions sharing a group name get their own invoice.">
+              <TextField value={f.invoiceGroup} onChange={(e) => set({ invoiceGroup: e.target.value })} maxLength={60} list="billing-groups" placeholder="e.g. AI Management program" />
+              <datalist id="billing-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
+            </Field>
+          </div>
         </Section>
         <div style={{ display: 'flex', gap: 12 }}>
           <Button type="submit" variant="primary" disabled={saving}><Save size={14} /> {saving ? 'Saving…' : 'Save Mission'}</Button>
@@ -162,7 +177,7 @@ export default function MissionsManager() {
     <div>
       <PageHeader
         title="Missions"
-        description="Training sessions you deliver. They fill your calendar and can be billed from the invoice form."
+        description="Training sessions you deliver. They fill your calendar and are billed month by month from the Invoices page."
         breadcrumbs={[{ label: 'Overview', href: '/admin/dashboard' }, { label: 'Missions' }]}
         action={<div style={{ display: 'flex', gap: 10 }}>
           <Link href="/admin/dashboard/calendar" style={{ textDecoration: 'none' }}><Button variant="secondary">Calendar</Button></Link>
@@ -209,6 +224,7 @@ export default function MissionsManager() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                 <Badge tone={tone(m.status)} dot>{label(m.status)}</Badge>
                 {m.invoiceId && <Badge tone="blue">invoiced</Badge>}
+                {!m.invoiceId && m.invoiceGroup && <Badge tone="neutral">{m.invoiceGroup}</Badge>}
               </div>
               <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                 {!m.invoiceId && <Button size="sm" variant="ghost" onClick={() => setForm({ mission: m, date: '' })} title="Edit"><Pencil size={13} /></Button>}

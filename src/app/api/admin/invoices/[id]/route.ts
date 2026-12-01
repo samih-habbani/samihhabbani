@@ -13,15 +13,14 @@ export async function GET(_req: Request, ctx: Ctx) {
   return invoice ? Response.json(invoice) : Response.json({ error: 'Invoice not found' }, { status: 404 })
 }
 
-// Full edit — drafts only, so a sent/paid invoice can't be silently rewritten.
+// Full edit, whatever the status (the form warns when the invoice was already sent or paid).
 export async function PUT(request: Request, ctx: Ctx) {
   const session = await requireSession()
   if (session instanceof Response) return session
   try {
     const id = await parseId(ctx)
-    const existing = await prisma.trainingInvoice.findUnique({ where: { id }, select: { status: true } })
+    const existing = await prisma.trainingInvoice.findUnique({ where: { id }, select: { id: true } })
     if (!existing) return Response.json({ error: 'Invoice not found' }, { status: 404 })
-    if (existing.status !== 'draft') return Response.json({ error: 'Only draft invoices can be edited. Set it back to draft first.' }, { status: 409 })
 
     const body = await request.json().catch(() => null)
     if (!body || typeof body !== 'object') return Response.json({ error: 'Invalid request' }, { status: 400 })

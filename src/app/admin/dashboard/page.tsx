@@ -1,8 +1,9 @@
 import { prisma } from '@/lib/prisma'
 import { grossTotal } from '@/lib/training-docs'
 import { withProviderNames } from '@/lib/missions'
+import { getBillingQueue } from '@/lib/billing'
 import { getFx } from '@/lib/fx'
-import OverviewView, { type OverviewItem, type ToGenerateGroup } from '@/components/admin/OverviewView'
+import OverviewView, { type OverviewItem } from '@/components/admin/OverviewView'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,6 +27,7 @@ export default async function OverviewPage() {
   const nextStart = monthEnd
   const nextEnd = new Date(Date.UTC(y, mo + 2, 1))
   const queryEnd = nextEnd > yearEnd ? nextEnd : yearEnd // next month can fall in the following year
+  const billing = await getBillingQueue()
   const endOfToday = new Date(Date.UTC(y, mo, now.getUTCDate(), 23, 59, 59, 999))
   // Only missions that count as real work: not cancelled, not still "to be confirmed"
   const counts = { status: { notIn: ['cancelled', 'tbc'] } }
@@ -79,23 +81,6 @@ export default async function OverviewPage() {
   for (const [c, n] of Object.entries(draftTotals)) add(toSend, c, n)
   for (const [c, n] of Object.entries(toGenerateMonth)) add(toSend, c, n)
 
-  // Reminders: delivered missions with no invoice yet, grouped by provider + currency
-  const named = await withProviderNames(unbilled)
-  const groups = new Map<string, ToGenerateGroup>()
-  for (const m of named) {
-    const key = `${m.providerId}-${m.currency}`
-    const g = groups.get(key) ?? { providerId: m.providerId, providerName: m.providerName ?? `#${m.providerId}`, currency: m.currency, total: '', missions: [] }
-    g.missions.push({
-      id: m.id, title: m.title, date: m.startDate.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }),
-      amount: m.priceTotal != null ? aed(m.priceTotal, m.currency) : 'no price', overdue: m.startDate < monthStart,
-    })
-    groups.set(key, g)
-  }
-  for (const g of groups.values()) {
-    const sum = unbilled.filter((m) => `${m.providerId}-${m.currency}` === `${g.providerId}-${g.currency}`).reduce((a, m) => a + (m.priceTotal ?? 0), 0)
-    g.total = aed(sum, g.currency)
-  }
-
   // Every mission whose date is still "to be confirmed", soonest first
   const shortDate = (d: Date) => d.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
   const tbcNamed = await withProviderNames(tbcMissions)
@@ -141,7 +126,7 @@ export default async function OverviewPage() {
         quotesYear, invoicesYear, providers,
         invoices: recentInvoices.map((i) => toItem(i, i.invoiceNumber)),
         quotes: recentQuotes.map((q) => toItem(q, q.quoteNumber)),
-        toGenerate: [...groups.values()],
+        billing,
         toConfirm,
         drafts: draftInvoices.map((i) => ({
           ...toItem(i, i.invoiceNumber),

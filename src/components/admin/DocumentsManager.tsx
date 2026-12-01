@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { Plus, FileText, Receipt, FileDown, Pencil, Trash2, ArrowRightLeft, ArrowLeft, Wallet, CircleCheck } from 'lucide-react'
 import DocumentForm, { type DocKind, type DocRow } from './DocumentForm'
 import type { ProviderLite } from './ProviderPicker'
+import InvoiceForm, { type InvoicePreset } from './InvoiceForm'
+import BillingQueue from './BillingQueue'
+import type { BillingCard } from '@/lib/billing'
 import { Badge, Button, ButtonLink, Card, EmptyState, Notice, PageHeader, Pagination, SelectField, StatCard, type Tone } from './ui'
 
 type Row = DocRow & {
@@ -40,7 +43,17 @@ export default function DocumentsManager({ kind }: { kind: DocKind }) {
   const [totalPages, setTotalPages] = useState(1)
   const [status, setStatus] = useState('')
   const [form, setForm] = useState<{ doc: Row | null } | null>(null)
-  const [preset, setPreset] = useState<{ provider: ProviderLite; missionIds: number[] } | null>(null)
+  const [preset, setPreset] = useState<InvoicePreset | null>(null)
+  const [queue, setQueue] = useState<BillingCard[] | null>(null)
+
+  const loadQueue = useCallback(async () => {
+    if (isQuote) return
+    const res = await fetch('/api/admin/billing').catch(() => null)
+    if (res?.ok) setQueue((await res.json()).cards)
+    else setQueue([])
+  }, [isQuote])
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount
+  useEffect(() => { loadQueue() }, [loadQueue])
   const [notice, setNotice] = useState<{ tone: 'error' | 'success'; text: string; pdf?: string } | null>(null)
 
   const load = useCallback(async (p: number) => {
@@ -65,12 +78,20 @@ export default function DocumentsManager({ kind }: { kind: DocKind }) {
   useEffect(() => { load(1) }, [load])
   useEffect(() => {
     const q = new URLSearchParams(window.location.search)
-    if (q.get('new') === '1') {
+    const edit = q.get('edit')
+    if (edit) {
+      fetch(`${base}/${edit}`).then((r) => (r.ok ? r.json() : null)).then((doc) => { if (doc) setForm({ doc }) })
+    } else if (q.get('new') === '1') {
       const pid = parseInt(q.get('providerId') || '')
       // eslint-disable-next-line react-hooks/set-state-in-effect -- read the prefill from the URL on mount
-      setPreset(pid ? { provider: { id: pid, name: null, firstName: null, company: q.get('providerName'), city: null, country: null, type: null }, missionIds: (q.get('missions') || '').split(',').map(Number).filter(Boolean) } : null)
+      setPreset(pid ? {
+        provider: { id: pid, name: null, firstName: null, company: q.get('providerName'), city: null, country: null, type: null },
+        missionIds: (q.get('missions') || '').split(',').map(Number).filter(Boolean),
+        title: q.get('title') ?? undefined, vatRate: Number(q.get('vat')) || undefined,
+      } : null)
       setForm({ doc: null })
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const call = async (url: string, init: RequestInit, successText?: string) => {
@@ -86,7 +107,7 @@ export default function DocumentsManager({ kind }: { kind: DocKind }) {
   }
   const remove = async (r: Row) => {
     if (!confirm(`Delete ${r.quoteNumber ?? r.invoiceNumber}?`)) return
-    if (await call(`${base}/${r.id}`, { method: 'DELETE' }, `${noun} deleted.`)) load(page)
+    if (await call(`${base}/${r.id}`, { method: 'DELETE' }, `${noun} deleted.`)) { load(page); loadQueue() }
   }
   const convert = async (r: Row) => {
     if (!confirm(`Convert ${r.quoteNumber} into a draft invoice?`)) return
@@ -102,21 +123,21 @@ export default function DocumentsManager({ kind }: { kind: DocKind }) {
     const initialProvider: ProviderLite | null = d?.providerId
       ? { id: d.providerId, name: null, firstName: null, company: d.billToName, city: null, country: null, type: null }
       : null
+    // leaving the form also drops ?edit= / ?new= so a reload doesn't reopen it
+    const close = () => { setForm(null); window.history.replaceState(null, '', window.location.pathname) }
+    const provider = initialProvider ?? (!d ? preset?.provider ?? null : null)
+    const saved = ({ id, number }: { id: number; number: string }) => {
+      close()
+      setNotice({ tone: 'success', text: `${noun} ${number} ${d ? 'updated' : 'created'}.`, pdf: `${base}/${id}/pdf` })
+      load(d ? page : 1)
+      loadQueue()
+    }
     return (
       <div>
-        <Button variant="ghost" size="sm" onClick={() => setForm(null)} style={{ marginBottom: 24 }}><ArrowLeft size={14} /> Back to {isQuote ? 'quotes' : 'invoices'}</Button>
-        <DocumentForm
-          kind={kind}
-          doc={d}
-          initialProvider={initialProvider ?? (!d ? preset?.provider ?? null : null)}
-          presetMissionIds={!d ? preset?.missionIds : undefined}
-          onCancel={() => setForm(null)}
-          onSaved={({ id, number }) => {
-            setForm(null)
-            setNotice({ tone: 'success', text: `${noun} ${number} ${d ? 'updated' : 'created'}.`, pdf: `${base}/${id}/pdf` })
-            load(1)
-          }}
-        />
+        <Button variant="ghost" size="sm" onClick={close} style={{ marginBottom: 24 }}><ArrowLeft size={14} /> Back to {isQuote ? 'quotes' : 'invoices'}</Button>
+        {isQuote
+          ? <DocumentForm doc={d} initialProvider={provider} onCancel={close} onSaved={saved} />
+          : <InvoiceForm doc={d} initialProvider={provider} preset={!d ? preset : null} onCancel={close} onSaved={saved} />}
       </div>
     )
   }
@@ -158,6 +179,20 @@ export default function DocumentsManager({ kind }: { kind: DocKind }) {
         )}
       </div>
 
+      {!isQuote && (
+        <div style={{ marginBottom: 28 }}>
+          <BillingQueue
+            cards={queue}
+            onGenerated={() => { setNotice(null); load(1); loadQueue() }}
+            onCustomize={(c) => {
+              setNotice(null)
+              setPreset({ provider: { id: c.providerId, name: null, firstName: null, company: c.providerName, city: null, country: null, type: null }, missionIds: c.sessions.map((s) => s.id), title: c.title, vatRate: c.applyVat ? c.vatRate : undefined })
+              setForm({ doc: null })
+            }}
+          />
+        </div>
+      )}
+
       <Card style={{ padding: 24, marginBottom: 24, maxWidth: 320 }}>
         <SelectField value={status} onChange={setStatus}>
           <option value="">All statuses</option>
@@ -178,8 +213,8 @@ export default function DocumentsManager({ kind }: { kind: DocKind }) {
           {rows.map((r, i) => {
             const number = r.quoteNumber ?? r.invoiceNumber
             const amount = gross(r)
-            const editable = isQuote ? r.status !== 'invoiced' : r.status === 'draft'
-            const deletable = editable
+            const editable = isQuote ? r.status !== 'invoiced' : true
+            const deletable = isQuote ? editable : r.status === 'draft'
             const text: React.CSSProperties = { fontFamily: 'var(--font-lora)', fontSize: 12.5, color: '#d8d8cc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
             return (
               <div key={r.id} style={{ display: 'grid', gridTemplateColumns: GRID, gap: 16, alignItems: 'center', padding: '14px 24px', borderBottom: i < rows.length - 1 ? '1px solid rgba(184,151,74,0.08)' : 'none' }}>

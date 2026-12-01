@@ -56,7 +56,7 @@ export function parseMissionBody(body: unknown) {
       participants: participants === null ? null : Math.round(participants as number),
       startDate, endDate: endDate as Date | null, startTime: time(b.startTime), endTime: time(b.endTime),
       hours: hours as number | null, hourlyRate: hourlyRate as number | null, priceTotal: priceTotal as number | null,
-      currency, status,
+      currency, status, invoiceGroup: str(b.invoiceGroup, 60),
     },
   }
 }
