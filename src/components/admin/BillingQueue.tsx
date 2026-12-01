@@ -102,7 +102,12 @@ export default function BillingQueue({ cards, onGenerated, onCustomize }: Props)
               </div>
             ))}
             {c.unpriced && <div style={{ ...font, fontSize: 12, color: '#e08080', marginTop: 8 }}>Add a price to every session before generating.</div>}
-            {c.toBeConfirmed > 0 && <div style={{ ...font, fontSize: 12, color: '#9db3cc', marginTop: 8 }}>{c.toBeConfirmed} session{c.toBeConfirmed > 1 ? 's' : ''} still to be confirmed — not included.</div>}
+            {c.toBeConfirmed.map((s) => (
+              <a key={s.id} href={`/admin/dashboard/missions?edit=${s.id}`} title="Not included in the invoice — open the mission" style={{ ...font, display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 12, color: '#6b6b60', padding: '2px 0', textDecoration: 'none' }}>
+                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.date} · {s.title}</span>
+                <span style={{ flexShrink: 0, color: '#9db3cc' }}>to be confirmed — not included</span>
+              </a>
+            ))}
           </div>
         )
       })}

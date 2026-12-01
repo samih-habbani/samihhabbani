@@ -1,6 +1,9 @@
 'use client'
 
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import MonthCarousel from './MonthCarousel'
+import type { MonthFigures } from '@/lib/overview-months'
 import BillingQueue from './BillingQueue'
 import type { BillingCard } from '@/lib/billing'
 import { FileText, Receipt, Building2, Wallet, TrendingUp, Send, Clock, CalendarDays } from 'lucide-react'
@@ -8,20 +11,8 @@ import { Badge, ButtonLink, Card, EmptyState, PageHeader, StatCard, type Tone } 
 
 export interface OverviewItem { id: number; number: string; billTo: string | null; title: string; amount: string; status: string; note?: string; ready?: boolean }
 export interface OverviewData {
-  monthLabel: string
-  nextMonthLabel: string
-  expectedNext: string
-  nextBreakdown: string
-  earnedMonth: string
-  scheduledMonth: string | null // breakdown line under the month figure
-  earnedYear: string
-  year: number
-  toSend: string
-  toSendDetail: string
-  awaiting: string
+  months: MonthFigures[]
   fxNote: string
-  quotesYear: number
-  invoicesYear: number
   providers: number
   invoices: OverviewItem[]
   quotes: OverviewItem[]
@@ -68,6 +59,11 @@ function List({ title, items, icon: Icon, empty }: { title: string; items: Overv
 
 export default function OverviewView({ data }: { data: OverviewData }) {
   const router = useRouter()
+  const [index, setIndex] = useState(() => Math.max(0, data.months.findIndex((m) => m.isCurrent)))
+  const month = data.months[index]
+  const period = `${month.short} ${month.year}`
+  // long figures stay on one line in narrow cards
+  const big = (v: string) => <span style={{ fontSize: 26 }}>{v}</span>
   return (
     <div>
       <PageHeader
@@ -81,18 +77,22 @@ export default function OverviewView({ data }: { data: OverviewData }) {
           </div>
         }
       />
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 18, marginBottom: 18 }}>
-        <StatCard label={`Expected — ${data.monthLabel}`} value={<span style={{ fontSize: 26 }}>{data.earnedMonth}</span>} sub={data.scheduledMonth ?? ''} icon={Wallet} tone="green" />
-        <StatCard label={`Expected — ${data.nextMonthLabel}`} value={<span style={{ fontSize: 26 }}>{data.expectedNext}</span>} sub={data.nextBreakdown} icon={CalendarDays} tone="green" />
-        <StatCard label={`Earned — ${data.year}`} value={<span style={{ fontSize: 26 }}>{data.earnedYear}</span>} sub="Missions delivered, excl. VAT" icon={TrendingUp} tone="gold" />
-        <StatCard label="To send" value={<span style={{ fontSize: 26 }}>{data.toSend}</span>} sub={data.toSendDetail} icon={Send} tone="red" />
-        <StatCard label="Awaiting payment" value={<span style={{ fontSize: 26 }}>{data.awaiting}</span>} sub="Invoices sent, not yet paid" icon={Clock} tone="blue" />
-      </div>
-      <div style={{ fontFamily: 'var(--font-lora)', fontSize: 11.5, color: '#6b6b60', marginBottom: 18 }}>All amounts in AED — {data.fxNote}</div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 18, marginBottom: 28 }}>
-        <StatCard label="Quotes this year" value={data.quotesYear} icon={FileText} tone="blue" />
-        <StatCard label="Invoices this year" value={data.invoicesYear} icon={Receipt} tone="gold" />
-        <StatCard label="Providers" value={data.providers} icon={Building2} tone="neutral" />
+      <MonthCarousel months={data.months} index={index} onChange={setIndex} />
+      <div aria-live="polite">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 18, marginBottom: 18 }}>
+          <StatCard label={month.main.title} value={big(month.main.value)} sub={month.main.detail} icon={Wallet} tone="green" />
+          <StatCard label={month.next.title} value={big(month.next.value)} sub={month.next.detail} icon={CalendarDays} tone="green" />
+          <StatCard label={month.earned.title} value={big(month.earned.value)} sub={month.earned.detail} icon={TrendingUp} tone="gold" />
+          <StatCard label={month.toSend.title} value={big(month.toSend.value)} sub={month.toSend.detail} icon={Send} tone="red" />
+          <StatCard label={month.awaiting.title} value={big(month.awaiting.value)} sub={month.awaiting.detail} icon={Clock} tone="blue" />
+        </div>
+        <div style={{ fontFamily: 'var(--font-lora)', fontSize: 11.5, color: '#6b6b60', marginBottom: 18 }}>All amounts in AED — {data.fxNote}</div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 18, marginBottom: 28 }}>
+          <StatCard label={`Sessions — ${period}`} value={month.sessions} icon={CalendarDays} tone="green" />
+          <StatCard label={`Quotes — ${period}`} value={month.quotes} icon={FileText} tone="blue" />
+          <StatCard label={`Invoices — ${period}`} value={month.invoices} sub="By month of the sessions billed" icon={Receipt} tone="gold" />
+          <StatCard label={`Providers — ${period}`} value={month.providers} sub={`${data.providers} in your network`} icon={Building2} tone="neutral" />
+        </div>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 18 }}>
         <List title="Latest invoices" items={data.invoices} icon={Receipt} empty="No invoices yet" />

@@ -127,6 +127,8 @@ function MissionForm({ mission, presetDate, onSaved, onCancel }: { mission: Miss
   )
 }
 
+const NO_FILTER = { from: '', to: '', client: '', provider: '' }
+
 export default function MissionsManager() {
   const [rows, setRows] = useState<Mission[]>([])
   const [loading, setLoading] = useState(true)
@@ -137,7 +139,10 @@ export default function MissionsManager() {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [debounced, setDebounced] = useState('')
-  const filtered = Boolean(debounced || statusFilter)
+  const [by, setBy] = useState(NO_FILTER)
+  const [total, setTotal] = useState(0)
+  const [options, setOptions] = useState<{ clients: string[]; providers: { id: number; name: string }[] }>({ clients: [], providers: [] })
+  const filtered = Boolean(debounced || statusFilter || by.from || by.to || by.client || by.provider)
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search.trim()), 300)
@@ -150,10 +155,21 @@ export default function MissionsManager() {
       const qs = new URLSearchParams({ page: String(p), limit: '20' })
       if (debounced) qs.set('q', debounced)
       if (statusFilter) qs.set('status', statusFilter)
+      if (by.from) qs.set('dateFrom', by.from)
+      if (by.to) qs.set('dateTo', by.to)
+      if (by.client) qs.set('client', by.client)
+      if (by.provider) qs.set('providerId', by.provider)
       const res = await fetch(`/api/admin/missions?${qs}`)
-      if (res.ok) { const d = await res.json(); setRows(d.missions); setTotalPages(d.totalPages); setPage(p) }
+      if (res.ok) { const d = await res.json(); setRows(d.missions); setTotalPages(d.totalPages); setTotal(d.total); setPage(p) }
     } finally { setLoading(false) }
-  }, [debounced, statusFilter])
+  }, [debounced, statusFilter, by])
+
+  // refreshed whenever the form closes, so a new client shows up in the list
+  const editing = form !== null
+  useEffect(() => {
+    if (editing) return
+    fetch('/api/admin/missions/filters').then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) setOptions(d) }).catch(() => {})
+  }, [editing])
 
   // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount and whenever the filters change
   useEffect(() => { load(1) }, [load])
@@ -209,7 +225,24 @@ export default function MissionsManager() {
             <option value="">All statuses</option><option value="planned">Planned</option><option value="done">Done</option><option value="tbc">To be confirmed</option><option value="cancelled">Cancelled</option>
           </SelectField>
         </div>
-        {filtered && <Button variant="ghost" size="sm" onClick={() => { setSearch(''); setStatusFilter('') }}>Clear</Button>}
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, alignItems: 'end', marginBottom: 12 }}>
+        <Field label="From"><TextField type="date" value={by.from} max={by.to || undefined} onChange={(e) => setBy((b) => ({ ...b, from: e.target.value }))} /></Field>
+        <Field label="To"><TextField type="date" value={by.to} min={by.from || undefined} onChange={(e) => setBy((b) => ({ ...b, to: e.target.value }))} /></Field>
+        <Field label="Client">
+          <SelectField value={by.client} onChange={(v) => setBy((b) => ({ ...b, client: v }))}>
+            <option value="">All clients</option>{options.clients.map((c) => <option key={c} value={c}>{c}</option>)}
+          </SelectField>
+        </Field>
+        <Field label="Provider">
+          <SelectField value={by.provider} onChange={(v) => setBy((b) => ({ ...b, provider: v }))}>
+            <option value="">All providers</option>{options.providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </SelectField>
+        </Field>
+      </div>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', minHeight: 34, marginBottom: 10, fontFamily: 'var(--font-lora)', fontSize: 12.5, color: '#8f8f7f' }}>
+        <span aria-live="polite">{loading ? 'Loading…' : `${total} mission${total === 1 ? '' : 's'}${filtered ? ' found' : ''}`}</span>
+        {filtered && <Button variant="ghost" size="sm" onClick={() => { setSearch(''); setDebounced(''); setStatusFilter(''); setBy(NO_FILTER) }}>Clear filters</Button>}
       </div>
       {loading && rows.length === 0 ? (
         <Card style={{ textAlign: 'center', padding: '60px 20px', fontFamily: 'var(--font-lora)', fontSize: 13, color: '#8f8f7f' }}>Loading…</Card>

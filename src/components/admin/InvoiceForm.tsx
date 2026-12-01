@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Plus, Save, Trash2 } from 'lucide-react'
-import { Button, Card, Field, Notice, Section, SelectField, TextArea, TextField } from './ui'
+import { Badge, Button, Card, Field, Notice, Section, SelectField, TextArea, TextField } from './ui'
 import ProviderPicker, { type ProviderLite } from './ProviderPicker'
 import type { DocRow } from './DocumentForm'
 
@@ -20,7 +20,7 @@ interface Line {
 interface Session {
   id: number; title: string; description: string | null; clientName: string | null; location: string | null; participants: number | null
   startDate: string; endDate: string | null; startTime: string | null; endTime: string | null
-  hours: number | null; hourlyRate: number | null; priceTotal: number | null; currency: string; invoiceId: number | null; invoiceGroup: string | null
+  hours: number | null; hourlyRate: number | null; priceTotal: number | null; currency: string; invoiceId: number | null; invoiceGroup: string | null; status: string
 }
 
 export interface InvoicePreset { provider: ProviderLite; missionIds: number[]; title?: string; vatRate?: number }
@@ -104,7 +104,7 @@ export default function InvoiceForm({ doc, initialProvider, preset, onSaved, onC
         if (initialised.current) return
         initialised.current = true
         if (doc) setLines(storedLines(doc, list))
-        else setLines(list.filter((s) => preset?.missionIds.includes(s.id)).map((s) => toLine(s, s.id)))
+        else setLines(list.filter((s) => preset?.missionIds.includes(s.id) && s.status !== 'tbc').map((s) => toLine(s, s.id)))
       })
       .catch((e) => { if (e.name !== 'AbortError') setError('Could not load the sessions. Close the form and try again.') })
     return () => ctrl.abort()
@@ -192,15 +192,18 @@ export default function InvoiceForm({ doc, initialProvider, preset, onSaved, onC
           <Section title="Sessions">
             <div style={{ ...full, display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 340, overflowY: 'auto' }}>
               {loading && <div style={{ ...font, fontSize: 12.5, color: '#8f8f7f' }}>Loading…</div>}
-              {sessions?.length === 0 && <div style={{ ...font, fontSize: 12.5, color: '#8f8f7f' }}>No billable session for this provider. Sessions already invoiced, cancelled or “to be confirmed” are hidden — you can still add a line by hand.</div>}
+              {sessions?.length === 0 && <div style={{ ...font, fontSize: 12.5, color: '#8f8f7f' }}>No billable session for this provider. Sessions already invoiced or cancelled are hidden — you can still add a line by hand.</div>}
               {sessions?.map((s) => {
                 const on = picked.has(s.id)
-                const otherCurrency = !on && Boolean(lockedCurrency) && s.currency !== lockedCurrency
+                // not confirmed yet → visible as a reminder, but it can't be ticked
+                const unconfirmed = !on && s.status === 'tbc'
+                const blocked = unconfirmed || (!on && Boolean(lockedCurrency) && s.currency !== lockedCurrency)
                 return (
-                  <label key={s.id} style={{ ...box, ...font, display: 'flex', alignItems: 'center', gap: 12, cursor: otherCurrency ? 'not-allowed' : 'pointer', opacity: otherCurrency ? 0.45 : 1, flexShrink: 0, background: on ? 'rgba(184,151,74,0.1)' : 'rgba(184,151,74,0.03)' }}>
-                    <input type="checkbox" checked={on} disabled={otherCurrency} onChange={(e) => toggle(s, e.target.checked)} style={{ accentColor: '#b8974a' }} />
+                  <label key={s.id} title={unconfirmed ? 'To be confirmed: confirm the mission before billing it' : undefined} style={{ ...box, ...font, display: 'flex', alignItems: 'center', gap: 12, cursor: blocked ? 'not-allowed' : 'pointer', opacity: blocked ? 0.45 : 1, flexShrink: 0, background: on ? 'rgba(184,151,74,0.1)' : 'rgba(184,151,74,0.03)' }}>
+                    <input type="checkbox" checked={on} disabled={blocked} onChange={(e) => toggle(s, e.target.checked)} style={{ accentColor: '#b8974a', cursor: blocked ? 'not-allowed' : 'pointer' }} />
                     <span style={{ fontSize: 12, color: '#8f8f7f', flexShrink: 0, width: 82 }}>{shortDate(s.startDate)}</span>
                     <span style={{ fontSize: 13, color: '#f5eedd', flex: 1, minWidth: 0 }}>{s.title}{s.clientName ? <span style={{ color: '#8f8f7f' }}> · {s.clientName}</span> : null}{s.invoiceGroup ? <span style={{ color: '#9db3cc' }}> · {s.invoiceGroup}</span> : null}</span>
+                    {unconfirmed && <Badge tone="blue">to be confirmed</Badge>}
                     <span style={{ fontSize: 12.5, color: '#d8d8cc', flexShrink: 0 }}>{s.priceTotal != null ? `${fmt(s.priceTotal)} ${s.currency}` : 'no price'}</span>
                   </label>
                 )

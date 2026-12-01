@@ -16,7 +16,7 @@ export interface BillingCard {
   title: string
   total: string
   sessions: { id: number; title: string; clientName: string | null; date: string; amount: string | null }[]
-  toBeConfirmed: number // same card, but not confirmed yet → left out
+  toBeConfirmed: { id: number; title: string; date: string }[] // same card, not confirmed yet → left out
   unpriced: boolean
   ready: boolean // true from the day after the last session
   availableFrom: string
@@ -58,6 +58,7 @@ export async function getBillingQueue(): Promise<BillingCard[]> {
     const group = first.invoiceGroup?.trim() || null
     const monthLabel = label(first.startDate, { month: 'long', year: 'numeric' })
     const vat = previous.find((i) => i.providerId === first.providerId)
+    const when = (m: { startDate: Date; endDate: Date | null }) => (m.endDate && m.endDate.getTime() !== m.startDate.getTime() ? `${dayLabel(m.startDate)} → ${dayLabel(m.endDate)}` : dayLabel(m.startDate))
     cards.push({
       key,
       providerId: first.providerId,
@@ -70,10 +71,10 @@ export async function getBillingQueue(): Promise<BillingCard[]> {
       total: aed(billable.reduce((a, m) => a + (m.priceTotal ?? 0), 0), first.currency),
       sessions: billable.map((m) => ({
         id: m.id, title: m.title, clientName: m.clientName,
-        date: m.endDate && m.endDate.getTime() !== m.startDate.getTime() ? `${dayLabel(m.startDate)} → ${dayLabel(m.endDate)}` : dayLabel(m.startDate),
+        date: when(m),
         amount: m.priceTotal != null ? fmt(m.priceTotal, m.currency) : null,
       })),
-      toBeConfirmed: all.length - billable.length,
+      toBeConfirmed: all.filter((m) => m.status === 'tbc').map((m) => ({ id: m.id, title: m.title, date: when(m) })),
       unpriced: billable.some((m) => m.priceTotal == null),
       ready: new Date(lastDay).toISOString().slice(0, 10) < today,
       availableFrom: dayLabel(new Date(lastDay + DAY)),

@@ -19,14 +19,29 @@ export async function GET(request: Request) {
       where.OR = [{ endDate: { gte: f } }, { endDate: null, startDate: { gte: f } }]
     }
 
-    // Missions that can go on an invoice (for this provider; or already on invoice `forInvoice`)
+    // Missions shown in the invoice form (free ones, or already on invoice `forInvoice`). Those
+    // "to be confirmed" are listed too, so the form can grey them out: they can't be billed.
     const providerId = parseInt(sp.get('providerId') || '')
     if (providerId) where.providerId = providerId
     if (sp.get('available') === '1') {
       const forInvoice = parseInt(sp.get('forInvoice') || '') || -1
-      where.status = { notIn: ['cancelled', 'tbc'] } // unconfirmed missions can't be billed yet
+      where.status = { not: 'cancelled' }
       where.AND = [{ OR: [{ invoiceId: null }, { invoiceId: forInvoice }] }]
     }
+
+    // List filters: date range (either bound optional) and end client
+    const extra: Prisma.TrainingMissionWhereInput[] = []
+    for (const bound of ['dateFrom', 'dateTo'] as const) {
+      const value = sp.get(bound)
+      if (!value) continue
+      const d = new Date(`${value}T00:00:00.000Z`)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(d.getTime())) return Response.json({ error: 'Invalid dates' }, { status: 400 })
+      // a mission spanning several days matches as soon as it overlaps the range
+      extra.push(bound === 'dateTo' ? { startDate: { lte: d } } : { OR: [{ endDate: { gte: d } }, { endDate: null, startDate: { gte: d } }] })
+    }
+    const client = (sp.get('client') || '').trim().slice(0, 200)
+    if (client) extra.push({ clientName: { equals: client, mode: 'insensitive' } })
+    if (extra.length) where.AND = [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), ...extra]
 
     // List filters: free-text search (title, client, location, description, provider) and status
     const q = (sp.get('q') || '').trim().slice(0, 100)
