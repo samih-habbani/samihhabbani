@@ -29,7 +29,11 @@ const dateLabel = (r: Row) => {
   const a = f(r.startDate), b = f(r.endDate)
   return a && b && a !== b ? `${a} → ${b}` : a || '—'
 }
-const GRID = '1.1fr 1.5fr 1.4fr 1fr 0.8fr 1.5fr'
+// The actions column has a fixed width so its buttons always stay on one line (quotes have
+// one more button). Text columns shrink with "…"; below the minimum the table scrolls sideways.
+const grid = (isQuote: boolean) => `minmax(112px, 1fr) minmax(0, 1.4fr) minmax(0, 1.6fr) minmax(0, 1.1fr) 128px ${isQuote ? 272 : 180}px`
+const minWidth = (isQuote: boolean) => (isQuote ? 920 : 860)
+const dotColor: Record<Tone, string> = { green: '#a6d3a0', blue: '#9db3cc', red: '#e08080', gold: '#d4b472', neutral: '#8f8f7f' }
 
 export default function DocumentsManager({ kind }: { kind: DocKind }) {
   const isQuote = kind === 'quote'
@@ -206,7 +210,9 @@ export default function DocumentsManager({ kind }: { kind: DocKind }) {
         <Card><EmptyState icon={isQuote ? FileText : Receipt} title={`No ${isQuote ? 'quotes' : 'invoices'} yet`} description={`Create your first ${noun.toLowerCase()} with the button above.`} /></Card>
       ) : (
         <Card style={{ overflow: 'hidden' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 16, alignItems: 'center', padding: '14px 24px', borderBottom: '1px solid rgba(184,151,74,0.12)', fontFamily: 'var(--font-lora)', fontSize: 10.5, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#8f8f7f' }}>
+          <div style={{ overflowX: 'auto' }}>
+          <div style={{ minWidth: minWidth(isQuote) }}>
+          <div style={{ display: 'grid', gridTemplateColumns: grid(isQuote), gap: 14, alignItems: 'center', padding: '14px 24px', borderBottom: '1px solid rgba(184,151,74,0.12)', fontFamily: 'var(--font-lora)', fontSize: 10.5, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#8f8f7f' }}>
             <div>{noun}</div><div>Billed to</div><div>Training</div><div>Amount</div><div>Status</div><div />
           </div>
 
@@ -217,20 +223,29 @@ export default function DocumentsManager({ kind }: { kind: DocKind }) {
             const deletable = isQuote ? editable : r.status === 'draft'
             const text: React.CSSProperties = { fontFamily: 'var(--font-lora)', fontSize: 12.5, color: '#d8d8cc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
             return (
-              <div key={r.id} style={{ display: 'grid', gridTemplateColumns: GRID, gap: 16, alignItems: 'center', padding: '14px 24px', borderBottom: i < rows.length - 1 ? '1px solid rgba(184,151,74,0.08)' : 'none' }}>
+              <div key={r.id} style={{ display: 'grid', gridTemplateColumns: grid(isQuote), gap: 14, alignItems: 'center', padding: '14px 24px', borderBottom: i < rows.length - 1 ? '1px solid rgba(184,151,74,0.08)' : 'none' }}>
                 <div>
-                  <div style={{ fontFamily: 'var(--font-lora)', fontSize: 13, color: '#f5eedd' }}>{number}</div>
+                  <div style={{ fontFamily: 'var(--font-lora)', fontSize: 13, color: '#f5eedd', whiteSpace: 'nowrap' }}>{number}</div>
                   <div style={{ fontFamily: 'var(--font-lora)', fontSize: 11.5, color: '#6b6b60' }}>{new Date(r.createdAt).toLocaleDateString('en-GB')}</div>
                 </div>
                 <div style={text}>{r.billToName || '—'}</div>
                 <div style={{ minWidth: 0 }}>
                   <div style={text}>{r.title}</div>
-                  <div style={{ fontFamily: 'var(--font-lora)', fontSize: 11.5, color: '#6b6b60' }}>{dateLabel(r)}{r.hours != null ? ` · ${r.hours} h` : ''}</div>
+                  <div title={dateLabel(r)} style={{ ...text, fontSize: 11.5, color: '#6b6b60' }}>{dateLabel(r)}{r.hours != null ? ` · ${r.hours} h` : ''}</div>
                 </div>
                 <div style={text}>{amount != null ? money(amount, r.currency) : '—'}{r.applyVat && <span style={{ color: '#6b6b60', fontSize: 11 }}> incl. VAT</span>}</div>
-                <div><Badge tone={statusTone(r.status)} dot>{r.status}</Badge></div>
+                <div>
+                  {r.status === 'invoiced' ? <Badge tone={statusTone(r.status)} dot>{r.status}</Badge> : (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                      <span aria-hidden style={{ width: 7, height: 7, borderRadius: '50%', flexShrink: 0, background: dotColor[statusTone(r.status)] }} />
+                      <SelectField value={r.status} onChange={(s) => setRowStatus(r, s)}>
+                        {(isQuote ? ['draft', 'sent', 'accepted', 'declined'] : ['draft', 'sent', 'paid']).map((s) => <option key={s} value={s}>{s}</option>)}
+                      </SelectField>
+                    </div>
+                  )}
+                </div>
 
-                <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap', alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'nowrap', alignItems: 'center' }}>
                   <ButtonLink href={`${base}/${r.id}/pdf`}><FileDown size={13} strokeWidth={2} /> PDF</ButtonLink>
                   {isQuote && r.status !== 'invoiced' && r.status !== 'declined' && (
                     <Button size="sm" variant="primary" onClick={() => convert(r)} title="Create an invoice from this quote"><ArrowRightLeft size={13} /> Invoice</Button>
@@ -238,17 +253,12 @@ export default function DocumentsManager({ kind }: { kind: DocKind }) {
                   {isQuote && r.status === 'invoiced' && r.invoiceId && <ButtonLink href={`/api/admin/invoices/${r.invoiceId}/pdf`} variant="ghost">Invoice PDF</ButtonLink>}
                   {editable && <Button size="sm" variant="ghost" onClick={() => { setNotice(null); setForm({ doc: r }) }} title="Edit"><Pencil size={13} /></Button>}
                   {deletable && <Button size="sm" variant="danger" onClick={() => remove(r)} title="Delete"><Trash2 size={13} /></Button>}
-                  {r.status !== 'invoiced' && (
-                    <div style={{ width: 118 }}>
-                      <SelectField value={r.status} onChange={(s) => setRowStatus(r, s)}>
-                        {(isQuote ? ['draft', 'sent', 'accepted', 'declined'] : ['draft', 'sent', 'paid']).map((s) => <option key={s} value={s}>{s}</option>)}
-                      </SelectField>
-                    </div>
-                  )}
                 </div>
               </div>
             )
           })}
+          </div>
+          </div>
 
           <Pagination currentPage={page} totalPages={totalPages} onPageChange={(p) => load(p)} />
         </Card>
