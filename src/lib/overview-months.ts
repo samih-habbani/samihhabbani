@@ -54,7 +54,7 @@ export function buildMonthFigures({ today, missions, invoices, quotes, toAed }: 
   const delivered = (m: Mission) => m.status !== 'tbc' && dayOf(m.startDate) <= today
   const unbilled = (m: Mission) => delivered(m) && m.invoiceId === null
 
-  // Everything planned in a month, confirmed or not, with what it is made of
+  // The headline counts confirmed missions only (cancelled are already left out, to-be-confirmed ones are listed apart)
   const plan = (key: string) => {
     const list = missions.filter((m) => monthOf(m.startDate) === key)
     const done = sum(list.filter(delivered).map(price))
@@ -65,7 +65,7 @@ export function buildMonthFigures({ today, missions, invoices, quotes, toAed }: 
       has(coming) ? `${money(coming)} confirmed, still to come` : '',
       has(tbc) ? `${money(tbc)} to be confirmed` : '',
     ].filter(Boolean).join(' · ')
-    return { title: `${key < current ? 'Revenue' : 'Expected'} — ${name(key, { month: 'long', year: 'numeric' })}`, value: money(sum(list.map(price))), detail: detail || 'No mission planned this month' }
+    return { title: `${key < current ? 'Revenue' : 'Expected'} — ${name(key, { month: 'long', year: 'numeric' })}`, value: money(sum(list.filter((m) => m.status !== 'tbc').map(price))), detail: detail || 'No mission planned this month' }
   }
 
   const dataMonths = [...missions.map((m) => monthOf(m.startDate)), ...invoices.map(invoiceMonth), ...quotes.map((q) => monthOf(q.createdAt))]
