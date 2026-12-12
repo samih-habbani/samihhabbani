@@ -11,6 +11,7 @@ interface Provider {
   city: string | null; region: string | null; country: string | null; address: string | null; postalCode: string | null
   type: string | null; services: string[]; description: string | null; firstContact: string | null; notes: string | null
   isActive: boolean | null
+  trainingBillingMode: string | null
 }
 
 const isPlaceholder = (v?: string | null) => !v || /^-+$/.test(v.trim())
@@ -35,6 +36,7 @@ function ProviderForm({ provider, onSaved, onCancel }: { provider: Provider | nu
     city: p?.city ?? '', region: p?.region ?? '', country: p?.country ?? '', address: p?.address ?? '', postalCode: p?.postalCode ?? '',
     type: p?.type ?? 'Training', services: p?.services ?? [], description: p?.description ?? '', firstContact: p?.firstContact ?? '', notes: p?.notes ?? '',
     isActive: p?.isActive !== false,
+    trainingBillingMode: p?.trainingBillingMode ?? '',
   })
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
@@ -82,6 +84,12 @@ function ProviderForm({ provider, onSaved, onCancel }: { provider: Provider | nu
         </Section>
         <Section title="Classification">
           {text('type', 'Type', 'Keep "Training" — only training providers are shown here')}
+          <Field label="Invoicing">
+            <SelectField value={f.trainingBillingMode} onChange={(v) => set({ trainingBillingMode: v })}>
+              <option value="">One invoice per month</option>
+              <option value="project">One invoice per client project</option>
+            </SelectField>
+          </Field>
           <div style={full}>
             <Field label="Services">
               <div style={{ display: 'flex', gap: 8, marginBottom: f.services.length ? 12 : 0 }}>

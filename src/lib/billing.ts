@@ -38,9 +38,16 @@ export async function getBillingQueue(): Promise<BillingCard[]> {
   const fx = await getFx()
   const aed = (n: number, cur: string) => (cur === 'AED' ? fmt(n, cur) : `${fmt(n, cur)} (${fmt(fx.toAed(n, cur), 'AED')})`)
 
+  // Providers invoiced per client project (provider setting) instead of per month
+  const projectProviders = new Set((await prisma.provider.findMany({ where: { trainingBillingMode: 'project' }, select: { id: true } })).map((p) => p.id))
+  const norm = (v: string | null | undefined) => (v ?? '').trim().toLowerCase()
+
   const groups = new Map<string, Awaited<ReturnType<typeof withProviderNames>>>()
   for (const m of await withProviderNames(missions)) {
-    const key = [m.providerId, m.startDate.toISOString().slice(0, 7), m.currency, (m.invoiceGroup ?? '').trim().toLowerCase()].join('|')
+    // Per project: same client and same course (or same billing group when one is set), whatever the month
+    const key = projectProviders.has(m.providerId)
+      ? [m.providerId, 'project', m.currency, norm(m.clientName), norm(m.invoiceGroup) || norm(m.title)].join('|')
+      : [m.providerId, m.startDate.toISOString().slice(0, 7), m.currency, norm(m.invoiceGroup)].join('|')
     groups.set(key, [...(groups.get(key) ?? []), m])
   }
 
@@ -55,7 +62,9 @@ export async function getBillingQueue(): Promise<BillingCard[]> {
     if (billable.length === 0) continue
     const first = billable[0]
     const lastDay = Math.max(...billable.map((m) => (m.endDate ?? m.startDate).getTime()))
-    const group = first.invoiceGroup?.trim() || null
+    const perProject = projectProviders.has(first.providerId)
+    // On a per-project card the badge shows the client; otherwise the billing group
+    const group = perProject ? (first.clientName?.trim() || null) : (first.invoiceGroup?.trim() || null)
     const monthLabel = label(first.startDate, { month: 'long', year: 'numeric' })
     const vat = previous.find((i) => i.providerId === first.providerId)
     const when = (m: { startDate: Date; endDate: Date | null }) => (m.endDate && m.endDate.getTime() !== m.startDate.getTime() ? `${dayLabel(m.startDate)} → ${dayLabel(m.endDate)}` : dayLabel(m.startDate))
@@ -67,7 +76,7 @@ export async function getBillingQueue(): Promise<BillingCard[]> {
       monthLabel,
       group,
       currency: first.currency,
-      title: billable.length === 1 ? first.title : `Training sessions – ${monthLabel}${group ? ` – ${group}` : ''}`,
+      title: billable.length === 1 || perProject ? first.title : `Training sessions – ${monthLabel}${group ? ` – ${group}` : ''}`,
       total: aed(billable.reduce((a, m) => a + (m.priceTotal ?? 0), 0), first.currency),
       sessions: billable.map((m) => ({
         id: m.id, title: m.title, clientName: m.clientName,

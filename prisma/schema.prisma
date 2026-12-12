@@ -55,6 +55,8 @@ model Provider {
   manager      String?
   address      String?
   postalCode   String?   @map("postal_code")
+  // Training backoffice: "project" = one invoice per client project, null = one per month
+  trainingBillingMode String? @map("training_billing_mode")
 
   @@map("provider")
 }

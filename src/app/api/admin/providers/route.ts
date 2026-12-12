@@ -66,6 +66,7 @@ function buildData(d: Record<string, unknown>) {
     notes: str(d.notes, 4000), position: str(d.position, 200), firstContact: str(d.firstContact, 500),
     firstName: str(d.firstName, 200), region: str(d.region, 200), manager: str(d.manager, 200),
     address: str(d.address, 500), postalCode: str(d.postalCode, 50),
+    trainingBillingMode: d.trainingBillingMode === 'project' ? 'project' : null,
     updatedAt: new Date(),
   }
 }
