@@ -18,7 +18,7 @@ type Row = DocRow & {
   createdAt: string
 }
 
-interface InvoiceStats { year: number; count: number; byCurrency: Record<string, { invoiced: number; paid: number; outstanding: number }> }
+interface InvoiceStats { year: number; count: number; byCurrency: Record<string, { invoiced: number; paid: number; outstanding: number }>; aed?: { invoiced: number; paid: number; outstanding: number } }
 interface QuoteStats { year: number; count: number; accepted: number; pending: Record<string, number> }
 
 const statusTone = (s: string): Tone => (s === 'paid' || s === 'accepted' ? 'green' : s === 'sent' ? 'blue' : s === 'declined' ? 'red' : s === 'invoiced' ? 'gold' : 'neutral')
@@ -177,8 +177,8 @@ export default function DocumentsManager({ kind }: { kind: DocKind }) {
         ) : (
           <>
             <StatCard label={`Invoices (${is?.year ?? ''})`} value={is?.count ?? '—'} icon={Receipt} tone="gold" />
-            <StatCard label="Paid" value={<span style={{ fontSize: 24 }}>{cur.map(([c, v]) => money(v.paid, c)).join(' · ') || '—'}</span>} icon={CircleCheck} tone="green" />
-            <StatCard label="Awaiting payment" value={<span style={{ fontSize: 24 }}>{cur.map(([c, v]) => money(v.outstanding, c)).join(' · ') || '—'}</span>} icon={Wallet} tone="blue" />
+            <StatCard label="Paid" value={is?.aed ? money(is.aed.paid, 'AED') : '—'} sub={cur.filter(([, v]) => v.paid > 0).map(([c, v]) => money(v.paid, c)).join(' · ') || undefined} icon={CircleCheck} tone="green" />
+            <StatCard label="Awaiting payment" value={is?.aed ? money(is.aed.outstanding, 'AED') : '—'} sub={cur.filter(([, v]) => v.outstanding > 0).map(([c, v]) => money(v.outstanding, c)).join(' · ') || undefined} icon={Wallet} tone="blue" />
           </>
         )}
       </div>

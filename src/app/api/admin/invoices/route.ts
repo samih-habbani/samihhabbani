@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma'
 import { requireSession } from '@/lib/session'
 import type { Prisma } from '@prisma/client'
+import { getFx } from '@/lib/fx'
 import { buildInvoiceContent, grossTotal, invoicePayload, nextInvoiceNumber, parseDocBody, resolveBillTo, INVOICE_STATUSES } from '@/lib/training-docs'
 
 export async function GET(request: Request) {
@@ -24,6 +25,7 @@ export async function GET(request: Request) {
       }),
     ])
 
+    const fx = await getFx()
     const byCurrency: Record<string, { invoiced: number; paid: number; outstanding: number }> = {}
     for (const r of yearRows) {
       const c = (byCurrency[r.currency] ??= { invoiced: 0, paid: 0, outstanding: 0 })
@@ -38,7 +40,7 @@ export async function GET(request: Request) {
       currentPage: page,
       totalPages: Math.max(1, Math.ceil(total / limit)),
       total,
-      stats: { year: now.getUTCFullYear(), count: yearRows.length, byCurrency },
+      stats: { year: now.getUTCFullYear(), count: yearRows.length, byCurrency, aed: Object.entries(byCurrency).reduce((t, [c, v]) => ({ invoiced: t.invoiced + fx.toAed(v.invoiced, c), paid: t.paid + fx.toAed(v.paid, c), outstanding: t.outstanding + fx.toAed(v.outstanding, c) }), { invoiced: 0, paid: 0, outstanding: 0 }) },
     })
   } catch (error) {
     console.error('List invoices error:', error)
