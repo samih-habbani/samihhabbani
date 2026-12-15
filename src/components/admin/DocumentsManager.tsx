@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Plus, FileText, Receipt, FileDown, Pencil, Trash2, ArrowRightLeft, ArrowLeft, Wallet, CircleCheck } from 'lucide-react'
+import { Plus, FileText, Receipt, FileDown, Pencil, Trash2, ArrowRightLeft, ArrowLeft, Wallet, CircleCheck, Coins } from 'lucide-react'
 import DocumentForm, { type DocKind, type DocRow } from './DocumentForm'
 import type { ProviderLite } from './ProviderPicker'
 import InvoiceForm, { type InvoicePreset } from './InvoiceForm'
@@ -18,7 +18,7 @@ type Row = DocRow & {
   createdAt: string
 }
 
-interface InvoiceStats { year: number; count: number; byCurrency: Record<string, { invoiced: number; paid: number; outstanding: number }>; aed?: { invoiced: number; paid: number; outstanding: number } }
+interface InvoiceStats { year: number; count: number; byCurrency: Record<string, { invoiced: number; paid: number; outstanding: number }>; aed?: { invoiced: number; paid: number; outstanding: number }; forecast?: { total: number; awaiting: number; drafts: number; toInvoice: number } }
 interface QuoteStats { year: number; count: number; accepted: number; pending: Record<string, number> }
 
 const statusTone = (s: string): Tone => (s === 'paid' || s === 'accepted' ? 'green' : s === 'sent' ? 'blue' : s === 'declined' ? 'red' : s === 'invoiced' ? 'gold' : 'neutral')
@@ -179,6 +179,7 @@ export default function DocumentsManager({ kind }: { kind: DocKind }) {
             <StatCard label={`Invoices (${is?.year ?? ''})`} value={is?.count ?? '—'} icon={Receipt} tone="gold" />
             <StatCard label="Paid" value={is?.aed ? money(is.aed.paid, 'AED') : '—'} sub={cur.filter(([, v]) => v.paid > 0).map(([c, v]) => money(v.paid, c)).join(' · ') || undefined} icon={CircleCheck} tone="green" />
             <StatCard label="Awaiting payment" value={is?.aed ? money(is.aed.outstanding, 'AED') : '—'} sub={cur.filter(([, v]) => v.outstanding > 0).map(([c, v]) => money(v.outstanding, c)).join(' · ') || undefined} icon={Wallet} tone="blue" />
+            <StatCard label="Still to collect" value={is?.forecast ? money(is.forecast.total, 'AED') : '—'} sub={is?.forecast ? `Sent ${money(is.forecast.awaiting, 'AED')} · Drafts ${money(is.forecast.drafts, 'AED')} · To invoice ${money(is.forecast.toInvoice, 'AED')}` : undefined} icon={Coins} tone="gold" />
           </>
         )}
       </div>

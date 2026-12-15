@@ -18,13 +18,13 @@ export interface BillingCard {
   sessions: { id: number; title: string; clientName: string | null; date: string; amount: string | null }[]
   toBeConfirmed: { id: number; title: string; date: string }[] // same card, not confirmed yet → left out
   unpriced: boolean
-  ready: boolean // true from the day after the last session
+  ready: boolean // true from the day of the last session
+  gross: number // amount of the invoice incl. VAT, in the card's currency (priced sessions only)
   availableFrom: string
   applyVat: boolean // same VAT choice as the provider's latest invoice
   vatRate: number
 }
 
-const DAY = 86400000
 const fmt = (n: number, cur: string) => `${n.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${cur}`
 const label = (d: Date, opts: Intl.DateTimeFormatOptions) => d.toLocaleDateString('en-GB', { ...opts, timeZone: 'UTC' })
 const dayLabel = (d: Date) => label(d, { day: '2-digit', month: 'short', year: 'numeric' })
@@ -85,8 +85,9 @@ export async function getBillingQueue(): Promise<BillingCard[]> {
       })),
       toBeConfirmed: all.filter((m) => m.status === 'tbc').map((m) => ({ id: m.id, title: m.title, date: when(m) })),
       unpriced: billable.some((m) => m.priceTotal == null),
-      ready: new Date(lastDay).toISOString().slice(0, 10) < today,
-      availableFrom: dayLabel(new Date(lastDay + DAY)),
+      ready: new Date(lastDay).toISOString().slice(0, 10) <= today,
+      availableFrom: dayLabel(new Date(lastDay)),
+      gross: billable.reduce((a, m) => a + (m.priceTotal ?? 0), 0) * (1 + (vat?.applyVat ? vat.vatRate : 0) / 100),
       applyVat: vat?.applyVat ?? false,
       vatRate: vat?.applyVat ? vat.vatRate : 0,
       lastDay,

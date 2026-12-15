@@ -2,6 +2,7 @@ import { prisma } from '@/lib/prisma'
 import { requireSession } from '@/lib/session'
 import type { Prisma } from '@prisma/client'
 import { getFx } from '@/lib/fx'
+import { getBillingQueue } from '@/lib/billing'
 import { buildInvoiceContent, grossTotal, invoicePayload, nextInvoiceNumber, parseDocBody, resolveBillTo, INVOICE_STATUSES } from '@/lib/training-docs'
 
 export async function GET(request: Request) {
@@ -16,13 +17,16 @@ export async function GET(request: Request) {
 
     const now = new Date()
     const yearStart = new Date(Date.UTC(now.getUTCFullYear(), 0, 1))
-    const [invoices, total, yearRows] = await Promise.all([
+    const [invoices, total, yearRows, openInvoices, cards] = await Promise.all([
       prisma.trainingInvoice.findMany({ where, orderBy: { id: 'desc' }, skip: (page - 1) * limit, take: limit }),
       prisma.trainingInvoice.count({ where }),
       prisma.trainingInvoice.findMany({
         where: { createdAt: { gte: yearStart } },
         select: { priceTotal: true, applyVat: true, vatRate: true, currency: true, status: true },
       }),
+      // everything issued but not yet paid, whatever the year
+      prisma.trainingInvoice.findMany({ where: { status: { in: ['draft', 'sent'] } }, select: { priceTotal: true, applyVat: true, vatRate: true, currency: true, status: true } }),
+      getBillingQueue(), // confirmed sessions not on any invoice yet, even those that can't be invoiced until their last day
     ])
 
     const fx = await getFx()
@@ -35,12 +39,18 @@ export async function GET(request: Request) {
       else if (r.status === 'sent') c.outstanding += amount
     }
 
+    // Forecast of what is still to be collected, in AED: sent invoices + drafts + sessions to invoice
+    const sum = (list: { currency: string; value: number }[]) => list.reduce((a, x) => a + fx.toAed(x.value, x.currency), 0)
+    const awaitingAed = sum(openInvoices.filter((r) => r.status === 'sent').map((r) => ({ currency: r.currency, value: grossTotal(r) })))
+    const draftsAed = sum(openInvoices.filter((r) => r.status === 'draft').map((r) => ({ currency: r.currency, value: grossTotal(r) })))
+    const toInvoiceAed = sum(cards.map((c) => ({ currency: c.currency, value: c.gross })))
+
     return Response.json({
       invoices,
       currentPage: page,
       totalPages: Math.max(1, Math.ceil(total / limit)),
       total,
-      stats: { year: now.getUTCFullYear(), count: yearRows.length, byCurrency, aed: Object.entries(byCurrency).reduce((t, [c, v]) => ({ invoiced: t.invoiced + fx.toAed(v.invoiced, c), paid: t.paid + fx.toAed(v.paid, c), outstanding: t.outstanding + fx.toAed(v.outstanding, c) }), { invoiced: 0, paid: 0, outstanding: 0 }) },
+      stats: { year: now.getUTCFullYear(), count: yearRows.length, byCurrency, forecast: { total: awaitingAed + draftsAed + toInvoiceAed, awaiting: awaitingAed, drafts: draftsAed, toInvoice: toInvoiceAed }, aed: Object.entries(byCurrency).reduce((t, [c, v]) => ({ invoiced: t.invoiced + fx.toAed(v.invoiced, c), paid: t.paid + fx.toAed(v.paid, c), outstanding: t.outstanding + fx.toAed(v.outstanding, c) }), { invoiced: 0, paid: 0, outstanding: 0 }) },
     })
   } catch (error) {
     console.error('List invoices error:', error)
